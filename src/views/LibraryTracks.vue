@@ -7,6 +7,7 @@
     :show-favorites-only-filter="true"
     :show-track-number="false"
     :load-paged-data="loadItems"
+    :load-playback-data="loadPlaybackItems"
     :sort-keys="sortKeys"
     :show-album="true"
     :update-available="updateAvailable"
@@ -28,6 +29,7 @@
     :restore-state="true"
     :total="total"
     :show-provider-filter="true"
+    :play-listing-on-track-click="true"
   />
   <AddManualLink
     v-model="showAddEditDialog"
@@ -96,6 +98,10 @@ const loadItems = async function (params: LoadDataParams) {
   params.favoritesOnly = params.favoritesOnly || undefined;
   updateAvailable.value = false;
   setTotals(params);
+  return await loadPlaybackItems(params);
+};
+
+const loadPlaybackItems = async function (params: LoadDataParams) {
   return await api.getLibraryTracks(
     params.favoritesOnly,
     params.search,

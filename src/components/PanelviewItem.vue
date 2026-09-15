@@ -7,6 +7,7 @@
     :show-checkboxes="showCheckboxes"
     :is-playing="isPlaying"
     :disable-play-button="disablePlayButton"
+    :play-action="playAction ? onPlay : undefined"
     :parent-item="parentItem"
     :sort-by="sortBy"
     @select="(i, selected) => emit('select', i as MediaItemType, selected)"
@@ -67,7 +68,11 @@ import EditorialMediaCard from "@/components/discover/EditorialMediaCard.vue";
 import FavouriteButton from "@/components/FavoriteButton.vue";
 import { handleMenuBtnClick } from "@/helpers/media_item_actions";
 import { parseBool } from "@/helpers/parse";
-import { ContentType, type MediaItemType } from "@/plugins/api/interfaces";
+import {
+  ContentType,
+  type ItemMapping,
+  type MediaItemType,
+} from "@/plugins/api/interfaces";
 import { getBreakpointValue } from "@/plugins/breakpoint";
 import { computed } from "vue";
 import { iconHiRes } from "./QualityDetailsBtn.vue";
@@ -83,6 +88,7 @@ export interface Props {
   isAvailable?: boolean;
   isPlaying?: boolean;
   disablePlayButton?: boolean;
+  playAction?: (item: MediaItemType, clientX: number, clientY: number) => void;
   parentItem?: MediaItemType;
   sortBy?: string;
 }
@@ -94,6 +100,7 @@ const compProps = withDefaults(defineProps<Props>(), {
   showMediaType: false,
   isAvailable: true,
   disablePlayButton: false,
+  playAction: undefined,
   parentItem: undefined,
   sortBy: undefined,
 });
@@ -101,6 +108,12 @@ const compProps = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   (e: "select", item: MediaItemType, selected: boolean): void;
 }>();
+
+const onPlay = (
+  _item: MediaItemType | ItemMapping,
+  clientX: number,
+  clientY: number,
+) => compProps.playAction?.(compProps.item, clientX, clientY);
 
 // computed: hi-res audio details (kHz/bit-depth) for lossless formats
 const HiResDetails = computed(() => {

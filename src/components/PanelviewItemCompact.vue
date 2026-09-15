@@ -7,6 +7,7 @@
     :show-checkboxes="showCheckboxes"
     :is-playing="isPlaying"
     :disable-play-button="disablePlayButton"
+    :play-action="playAction"
     :disabled="disabled"
     :parent-item="parentItem"
     :sort-by="sortBy"
@@ -29,6 +30,11 @@ export interface Props {
   isAvailable?: boolean;
   isPlaying?: boolean;
   disablePlayButton?: boolean;
+  playAction?: (
+    item: MediaItemType | ItemMapping,
+    clientX: number,
+    clientY: number,
+  ) => void;
   parentItem?: MediaItemType;
   sortBy?: string;
   disabled?: boolean;
@@ -41,6 +47,7 @@ withDefaults(defineProps<Props>(), {
   showProviderOnCover: false,
   isAvailable: true,
   disablePlayButton: false,
+  playAction: undefined,
   disabled: false,
   parentItem: undefined,
   sortBy: undefined,

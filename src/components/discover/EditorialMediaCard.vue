@@ -130,6 +130,11 @@ interface Props {
   showCheckboxes?: boolean;
   isPlaying?: boolean;
   disablePlayButton?: boolean;
+  playAction?: (
+    item: MediaItemType | ItemMapping,
+    clientX: number,
+    clientY: number,
+  ) => void;
   disabled?: boolean;
   parentItem?: MediaItemType;
   sortBy?: string;
@@ -142,6 +147,7 @@ const props = withDefaults(defineProps<Props>(), {
   showCheckboxes: false,
   isPlaying: false,
   disablePlayButton: false,
+  playAction: undefined,
   disabled: false,
   parentItem: undefined,
   sortBy: undefined,
@@ -248,6 +254,10 @@ const onHold = (e: TouchEvent) => {
 };
 const onPlay = (e: MouseEvent) => {
   if (props.showCheckboxes || props.disablePlayButton) return;
+  if (props.playAction) {
+    props.playAction(props.item, e.clientX, e.clientY);
+    return;
+  }
   handlePlayBtnClick(
     props.item,
     e.clientX,

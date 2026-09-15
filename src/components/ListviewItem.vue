@@ -356,6 +356,7 @@ export interface Props {
   showCheckboxes?: boolean;
   showDetails?: boolean;
   disablePlayButton?: boolean;
+  playAction?: (item: MediaItemType, clientX: number, clientY: number) => void;
   parentItem?: MediaItemType;
   sortBy?: string;
 }
@@ -377,6 +378,7 @@ const compProps = withDefaults(defineProps<Props>(), {
   showDuration: true,
   showCheckboxes: false,
   disablePlayButton: false,
+  playAction: undefined,
   isDisabled: false,
   isAvailable: true,
   parentItem: undefined,
@@ -459,6 +461,10 @@ const onPlayAreaClick = function (evt: PointerEvent) {
 
 const onPlayClick = function (evt: PointerEvent) {
   if (compProps.showCheckboxes) return;
+  if (compProps.playAction) {
+    compProps.playAction(compProps.item, evt.clientX, evt.clientY);
+    return;
+  }
   handlePlayBtnClick(
     compProps.item,
     evt.clientX,

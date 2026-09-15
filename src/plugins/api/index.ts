@@ -100,6 +100,8 @@ export interface CommandOptions {
 
 export interface PlayMediaOptions {
   start_item?: PlayableMediaItemType | string;
+  /** Zero-based item to start from when media is an explicit array. */
+  start_index?: number;
   queue_id?: string;
   sort_by?: string;
   start_from_beginning?: boolean;
@@ -2167,6 +2169,7 @@ export class MusicAssistantApi {
       media,
       option,
       start_item: options.start_item,
+      start_index: options.start_index,
       sort_by: options.sort_by,
       start_from_beginning: options.start_from_beginning,
       shuffle: options.shuffle,

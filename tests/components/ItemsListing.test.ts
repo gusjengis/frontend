@@ -1,6 +1,6 @@
 import ItemsListing from "@/components/ItemsListing.vue";
 import type { MusicAssistantApi } from "@/plugins/api";
-import type { Track } from "@/plugins/api/interfaces";
+import { QueueOption, type Track } from "@/plugins/api/interfaces";
 import { eventbus } from "@/plugins/eventbus";
 import { store } from "@/plugins/store";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
@@ -28,12 +28,16 @@ const mockGetLibraryGenres = vi.hoisted(() =>
   vi.fn<MusicAssistantApi["getLibraryGenres"]>(),
 );
 const mockSubscribeMulti = vi.hoisted(() => vi.fn());
+const mockPlayMedia = vi.hoisted(() => vi.fn());
+const mockHandlePlayBtnClick = vi.hoisted(() => vi.fn());
+const mockToastError = vi.hoisted(() => vi.fn());
 
 vi.mock("@/plugins/api", () => {
   const api = {
     providers: {},
     providerManifests: {},
     getLibraryGenres: mockGetLibraryGenres,
+    playMedia: mockPlayMedia,
     subscribe_multi: mockSubscribeMulti,
   };
   return { api, default: api };
@@ -74,6 +78,7 @@ vi.mock("@/helpers/utils", () => ({
 
 vi.mock("@/helpers/media_item_actions", () => ({
   handleMenuBtnClick: vi.fn(),
+  handlePlayBtnClick: mockHandlePlayBtnClick,
 }));
 
 vi.mock("vue-i18n", () => ({
@@ -89,7 +94,9 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-vi.mock("vue-sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("vue-sonner", () => ({
+  toast: { error: mockToastError, success: vi.fn() },
+}));
 
 const stubComponent = vi.hoisted(() => (name: string) => ({
   default: { name, template: "<div />" },
@@ -113,7 +120,13 @@ vi.mock("@/components/skeletons/ListViewSkeleton.vue", () =>
 vi.mock("@/components/skeletons/PanelViewSkeleton.vue", () =>
   stubComponent("PanelViewSkeleton"),
 );
-vi.mock("@/components/ListviewItem.vue", () => stubComponent("ListviewItem"));
+vi.mock("@/components/ListviewItem.vue", () => ({
+  default: {
+    name: "ListviewItem",
+    props: ["item", "playAction", "disablePlayButton"],
+    template: "<div />",
+  },
+}));
 vi.mock("@/components/PanelviewItem.vue", () => stubComponent("PanelviewItem"));
 vi.mock("@/components/PanelviewItemCompact.vue", () =>
   stubComponent("PanelviewItemCompact"),
@@ -474,5 +487,133 @@ describe("ItemsListing per-page search", () => {
     expect(
       (listing.get(".search-field input").element as HTMLInputElement).value,
     ).toBe("");
+  });
+});
+
+describe("ItemsListing contextual track playback", () => {
+  beforeEach(() => {
+    eventbus.all.clear();
+    events.listeners.length = 0;
+    mockGetLibraryGenres.mockReset();
+    mockGetLibraryGenres.mockResolvedValue([]);
+    mockSubscribeMulti.mockReset();
+    mockSubscribeMulti.mockImplementation(events.subscribeMulti);
+    mockPlayMedia.mockReset();
+    mockPlayMedia.mockResolvedValue(undefined);
+    mockHandlePlayBtnClick.mockReset();
+    mockToastError.mockReset();
+    store.prevState = undefined;
+    store.mobileLayout = false;
+    store.activePlayer = { available: true } as typeof store.activePlayer;
+    store.activePlayerQueue = {
+      queue_id: "queue-a",
+      shuffle_enabled: true,
+    } as typeof store.activePlayerQueue;
+  });
+
+  it("loads every filtered page and starts at the clicked track", async () => {
+    const tracks = Array.from({ length: 502 }, (_, index) =>
+      track({ item_id: String(index), name: `Track ${index}` }),
+    );
+    const clicked = tracks[317];
+    const loadPagedData = vi.fn(
+      async (params: { limit: number; offset: number }) => {
+        if (params.limit === 50) return [clicked];
+        return tracks.slice(params.offset, params.offset + params.limit);
+      },
+    );
+    const listing = mountListingRaw({
+      loadPagedData,
+      playListingOnTrackClick: true,
+    });
+    await flushPromises();
+    const vm = listing.vm as unknown as {
+      params: {
+        search: string;
+        sortBy: string;
+        provider?: string[];
+        genreIds?: number[];
+      };
+    };
+    vm.params.search = "needle";
+    vm.params.sortBy = "duration_desc";
+    vm.params.provider = ["provider-a"];
+    vm.params.genreIds = [4, 7];
+
+    const vmWithPlay = listing.vm as unknown as {
+      playListingFromItem: (item: Track, x: number, y: number) => Promise<void>;
+    };
+    await vmWithPlay.playListingFromItem(clicked, 10, 20);
+
+    expect(loadPagedData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        search: "needle",
+        sortBy: "duration_desc",
+        provider: ["provider-a"],
+        genreIds: [4, 7],
+        limit: 500,
+        offset: 0,
+      }),
+    );
+    expect(loadPagedData).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 500, offset: 500 }),
+    );
+    expect(mockPlayMedia).toHaveBeenCalledWith(
+      tracks.map((item) => item.uri),
+      QueueOption.REPLACE,
+      { start_index: 317, queue_id: "queue-a", shuffle: true },
+    );
+  });
+
+  it("falls back to ordinary single-item playback when no player is available", async () => {
+    const clicked = track({ item_id: "clicked" });
+    const loadPagedData = vi.fn().mockResolvedValue([clicked]);
+    const listing = mountListingRaw({
+      loadPagedData,
+      playListingOnTrackClick: true,
+    });
+    await flushPromises();
+    store.activePlayer = undefined;
+
+    const vmWithPlay = listing.vm as unknown as {
+      playListingFromItem: (item: Track, x: number, y: number) => Promise<void>;
+    };
+    await vmWithPlay.playListingFromItem(clicked, 12, 34);
+
+    expect(mockHandlePlayBtnClick).toHaveBeenCalledWith(
+      clicked,
+      12,
+      34,
+      undefined,
+      undefined,
+      "name",
+    );
+    expect(loadPagedData).toHaveBeenCalledTimes(1);
+    expect(mockPlayMedia).not.toHaveBeenCalled();
+  });
+
+  it("reports a page-load failure without replacing the queue", async () => {
+    const clicked = track({ item_id: "clicked" });
+    const loadPagedData = vi
+      .fn()
+      .mockResolvedValueOnce([clicked])
+      .mockRejectedValueOnce(new Error("offline"));
+    const listing = mountListingRaw({
+      loadPagedData,
+      playListingOnTrackClick: true,
+    });
+    await flushPromises();
+
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const vmWithPlay = listing.vm as unknown as {
+      playListingFromItem: (item: Track, x: number, y: number) => Promise<void>;
+    };
+    await vmWithPlay.playListingFromItem(clicked, 0, 0);
+
+    expect(mockPlayMedia).not.toHaveBeenCalled();
+    expect(mockToastError).toHaveBeenCalledWith("play_failed");
+    consoleError.mockRestore();
   });
 });

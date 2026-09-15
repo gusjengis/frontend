@@ -153,6 +153,9 @@
               :disable-play-button="isPlayActionInProgress"
               :parent-item="parentItem"
               :sort-by="params.sortBy"
+              :play-action="
+                playListingOnTrackClick ? playListingFromItem : undefined
+              "
               @select="onSelect"
             />
           </v-col>
@@ -175,6 +178,9 @@
               :disable-play-button="isPlayActionInProgress"
               :parent-item="parentItem"
               :sort-by="params.sortBy"
+              :play-action="
+                playListingOnTrackClick ? playListingFromItem : undefined
+              "
               @select="onSelect"
             />
           </v-col>
@@ -211,6 +217,9 @@
               :disable-play-button="isPlayActionInProgress"
               :parent-item="parentItem"
               :sort-by="params.sortBy"
+              :play-action="
+                playListingOnTrackClick ? playListingFromItem : undefined
+              "
               @select="onSelect"
             />
           </template>
@@ -305,7 +314,10 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCommandCenter } from "@/composables/useCommandCenter";
 import { SEARCHABLE_MEDIA_TYPES } from "@/composables/useProgressiveSearch";
 import { useUserPreferences } from "@/composables/userPreferences";
-import { handleMenuBtnClick } from "@/helpers/media_item_actions";
+import {
+  handleMenuBtnClick,
+  handlePlayBtnClick,
+} from "@/helpers/media_item_actions";
 import { panelViewItemResponsive, scrollElement } from "@/helpers/utils";
 import { api } from "@/plugins/api";
 import { itemIsAvailable, itemSupportsPlayLog } from "@/plugins/api/helpers";
@@ -319,6 +331,7 @@ import {
   PodcastEpisode,
   ProviderFeature,
   ProviderType,
+  QueueOption,
   Radio,
   type Album,
   type Genre,
@@ -434,6 +447,8 @@ export interface Props {
   extraMenuItems?: ToolBarMenuItem[];
   // loadPagedData callback is provided for serverside paging/sorting
   loadPagedData?: LoadPagedDataFn;
+  // Optional side-effect-free loader for fetching playback context.
+  loadPlaybackData?: LoadPagedDataFn;
   // loadItems callback is provided for flat non-paged listings
   loadItems?: (params: LoadDataParams) => Promise<MediaItemType[]>;
   limit?: number;
@@ -446,6 +461,8 @@ export interface Props {
   refreshOnParentUpdate?: boolean;
   forcedViewMode?: "list" | "panel" | "panel_compact";
   toolBarTabs?: ToolBarTab[];
+  // Play a track button as the complete filtered/sorted listing.
+  playListingOnTrackClick?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
   sortKeys: () => ["name", "sort_name"],
@@ -480,6 +497,7 @@ const props = withDefaults(defineProps<Props>(), {
   showHideFullyPlayedFilter: false,
   extraMenuItems: undefined,
   loadPagedData: undefined,
+  loadPlaybackData: undefined,
   loadItems: undefined,
   path: undefined,
   icon: undefined,
@@ -488,6 +506,7 @@ const props = withDefaults(defineProps<Props>(), {
   refreshOnParentUpdate: false,
   forcedViewMode: undefined,
   toolBarTabs: undefined,
+  playListingOnTrackClick: false,
 });
 
 // global refs
@@ -560,6 +579,7 @@ const searchLabel = computed(() => {
 const pagedItems = ref<MediaItemType[]>([]);
 const allItems = ref<MediaItemType[]>([]);
 const loading = ref(false);
+const loadingContextQueue = ref(false);
 const selectedItems = ref<MediaItemTypeOrItemMapping[]>([]);
 const newContentAvailable = ref(false);
 const showCheckboxes = ref(false);
@@ -1024,6 +1044,96 @@ const loadAllItems = async function () {
   }
 };
 
+const activePagedLoader = function (): LoadPagedDataFn | undefined {
+  return (
+    props.loadPlaybackData ??
+    getActiveTab()?.loadPagedData ??
+    props.loadPagedData
+  );
+};
+
+const loadCompleteListing = async function (): Promise<
+  MediaItemType[] | undefined
+> {
+  const loadPage = activePagedLoader();
+  if (!loadPage) return pagedItems.value;
+
+  const pageSize = 500;
+  const snapshot: LoadDataParams = {
+    ...params.value,
+    offset: 0,
+    limit: pageSize,
+    refresh: false,
+    genreIds: Array.isArray(params.value.genreIds)
+      ? [...params.value.genreIds]
+      : params.value.genreIds,
+    provider: params.value.provider ? [...params.value.provider] : undefined,
+    albumType: params.value.albumType ? [...params.value.albumType] : undefined,
+  };
+  const result: MediaItemType[] = [];
+  const seen = new Set<string>();
+
+  while (!unmounted) {
+    const page = await loadPage({ ...snapshot });
+    if (unmounted) return;
+    for (const item of page) {
+      if (seen.has(item.uri)) continue;
+      seen.add(item.uri);
+      result.push(item);
+    }
+    if (page.length < pageSize) break;
+    snapshot.offset += pageSize;
+  }
+  return result;
+};
+
+const playListingFromItem = async function (
+  item: MediaItemTypeOrItemMapping,
+  posX: number,
+  posY: number,
+) {
+  if (!store.activePlayer?.available) {
+    return handlePlayBtnClick(
+      item,
+      posX,
+      posY,
+      props.parentItem,
+      undefined,
+      params.value.sortBy,
+    );
+  }
+  if (loadingContextQueue.value) return;
+
+  const queueId =
+    store.activePlayerQueue?.queue_id ?? store.activePlayer.player_id;
+  const shuffle = store.activePlayerQueue?.shuffle_enabled ?? false;
+  loadingContextQueue.value = true;
+  try {
+    const items = await loadCompleteListing();
+    if (!items) return;
+    const startIndex = items.findIndex(
+      (candidate) => candidate.uri === item.uri,
+    );
+    if (startIndex === -1) {
+      throw new Error("Clicked track is no longer in this listing");
+    }
+    await api.playMedia(
+      items.map((candidate) => candidate.uri),
+      QueueOption.REPLACE,
+      {
+        start_index: startIndex,
+        queue_id: queueId,
+        shuffle,
+      },
+    );
+  } catch (err) {
+    console.error("Failed to play listing:", err);
+    toast.error(t("play_failed"));
+  } finally {
+    loadingContextQueue.value = false;
+  }
+};
+
 // computed properties
 const isSearchActive = computed(() => {
   let searchActive = false;
@@ -1107,6 +1217,7 @@ const isLibraryItem = computed(() => {
 });
 
 const isPlayActionInProgress = computed(() => {
+  if (loadingContextQueue.value) return true;
   if (!store.activePlayerQueue) return false;
   return (
     store.activePlayerQueue.extra_attributes?.play_action_in_progress === true
