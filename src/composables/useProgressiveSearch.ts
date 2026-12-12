@@ -9,6 +9,7 @@ import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 
 // virtual search target for the server's library search
 export const LIBRARY_SEARCH_TARGET = "library";
+const SHARE_LINK_SEARCH_TARGET = "share-link";
 
 export const SEARCHABLE_MEDIA_TYPES = [
   MediaType.TRACK,
@@ -75,6 +76,9 @@ export function useProgressiveSearch(options: ProgressiveSearchOptions) {
   let currentSearchId = 0;
 
   const loading = computed(() => pendingTargets.value.size > 0);
+  const shareLinkSearch = computed(() =>
+    /^https?:\/\//i.test(activeSearchTerm.value),
+  );
 
   // the media type selection clamped to the allowed set
   const selectedMediaTypes = computed(() =>
@@ -159,6 +163,10 @@ export function useProgressiveSearch(options: ProgressiveSearchOptions) {
   // ranking of the server's combined search.
   const searchResult = computed<SearchResults | undefined>(() => {
     if (!activeSearchTerm.value) return undefined;
+    // The server resolves share links, searches by title, and pins the linked
+    // item. Preserve that ranking instead of re-merging per-provider responses.
+    if (shareLinkSearch.value)
+      return providerResults.value[SHARE_LINK_SEARCH_TARGET] ?? emptyResults();
     const query = activeSearchTerm.value.toLowerCase().trim();
     const ordered = enabledTargetIds.value
       .map((targetId) => providerResults.value[targetId])
@@ -251,7 +259,10 @@ export function useProgressiveSearch(options: ProgressiveSearchOptions) {
   const ensureTargetResults = function () {
     if (!activeSearchTerm.value) return;
     if (genreOnly.value) return;
-    for (const targetId of enabledTargetIds.value) {
+    const targetIds = shareLinkSearch.value
+      ? [SHARE_LINK_SEARCH_TARGET]
+      : enabledTargetIds.value;
+    for (const targetId of targetIds) {
       if (providerResults.value[targetId]) continue;
       if (pendingTargets.value.has(targetId)) continue;
       searchTarget(currentSearchId, targetId);
@@ -272,9 +283,14 @@ export function useProgressiveSearch(options: ProgressiveSearchOptions) {
     const started = Date.now();
     let result: SearchResults | undefined;
     try {
-      result = await api.search(activeSearchTerm.value, mediaTypes, limit, [
-        targetId,
-      ]);
+      result = await api.search(
+        activeSearchTerm.value,
+        mediaTypes,
+        limit,
+        targetId === SHARE_LINK_SEARCH_TARGET
+          ? enabledTargetIds.value
+          : [targetId],
+      );
     } catch (err) {
       console.error(`Search on ${targetId} failed`, err);
     }
@@ -310,7 +326,10 @@ export function useProgressiveSearch(options: ProgressiveSearchOptions) {
   // that has no result yet for the active query
   watch(
     () => enabledTargetIds.value.join(","),
-    () => ensureTargetResults(),
+    () => {
+      if (shareLinkSearch.value) search(activeSearchTerm.value);
+      else ensureTargetResults();
+    },
   );
 
   onScopeDispose(() => {

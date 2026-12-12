@@ -196,6 +196,60 @@ describe("useProgressiveSearch", () => {
     ]);
   });
 
+  it.each([
+    "https://www.youtube.com/watch?v=bMEUAVOOAls",
+    "https://youtu.be/bMEUAVOOAls?si=share",
+    "https://open.spotify.com/track/123",
+    "https://www.youtube.com/playlist?list=PLtest",
+  ])("preserves the server's linked-item-first ranking for %s", async (url) => {
+    const linked = trackFixture("bMEUAVOOAls", "Linked video", "ytmusic_free");
+    const related = trackFixture("l1", "Related library result");
+    mockSearch.mockImplementation((_query, _types, _limit, targets = []) =>
+      Promise.resolve(
+        results({ tracks: targets.length > 1 ? [linked, related] : [related] }),
+      ),
+    );
+    const { search, searchResult, loading } = setup();
+
+    await search(` ${url} `);
+    await flush();
+
+    expect(mockSearch).toHaveBeenCalledExactlyOnceWith(url, undefined, 8, [
+      "library",
+      "fs1",
+      "spotify",
+    ]);
+    expect(searchResult.value?.tracks).toEqual([linked, related]);
+    expect(loading.value).toBe(false);
+  });
+
+  it("re-searches links with updated provider and media filters", async () => {
+    const providers = ref(["spotify"]);
+    const mediaTypes = ref([MediaType.TRACK]);
+    const { search } = setup({ providers, mediaTypes });
+    const url = "https://youtu.be/bMEUAVOOAls";
+
+    await search(url);
+    await flush();
+    expect(mockSearch).toHaveBeenLastCalledWith(url, [MediaType.TRACK], 50, [
+      "spotify",
+    ]);
+
+    providers.value = ["library"];
+    await nextTick();
+    await flush();
+    expect(mockSearch).toHaveBeenLastCalledWith(url, [MediaType.TRACK], 50, [
+      "library",
+    ]);
+
+    mediaTypes.value = [MediaType.PLAYLIST];
+    await nextTick();
+    await flush();
+    expect(mockSearch).toHaveBeenLastCalledWith(url, [MediaType.PLAYLIST], 50, [
+      "library",
+    ]);
+  });
+
   it("passes the selected media types and the single-type limit", async () => {
     const mediaTypes = ref<MediaType[]>([MediaType.TRACK]);
     const { search } = setup({
